@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zulip-agent"
+dynamic = ["version"]
+description = "A confined Zulip command-line tool for AI coding agents: one channel, one share folder, and a key it never prints"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Hake Hardware" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["zulip", "ai-agents", "claude-code", "cli", "prompt-injection", "chat"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Communications :: Chat",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/hakehardware/zulip-agent"
+Changelog = "https://github.com/hakehardware/zulip-agent/blob/main/CHANGELOG.md"
+Issues = "https://github.com/hakehardware/zulip-agent/issues"
+
+[project.scripts]
+zulip-agent = "zulip_agent.cli:run"
+
+[tool.setuptools.dynamic]
+version = { attr = "zulip_agent.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+zulip_agent = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S603", "S310"]  # subprocess in tests and urlopen of the checked site are deliberate
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S108"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+mypy_path = "src"
+files = ["src/zulip_agent", "scripts"]

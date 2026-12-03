@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run the checks on exactly what is staged, not on the working folder. Tools come from the
+# clone's .venv when there is one.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+snap=$(mktemp -d)
+trap 'rm -rf "$snap"' EXIT
+git checkout-index --all --prefix="$snap/"
+if [ -d "$root/.venv/bin" ]; then PATH="$root/.venv/bin:$PATH"; fi
+unset ZULIP_AGENT_BUNDLE   # test the staged source, not some other build
+"$snap/check.sh"

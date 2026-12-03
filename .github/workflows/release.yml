@@ -1,0 +1,89 @@
+name: Release
+
+# On a version tag: run the static checks, build the zipapp, test that exact file, attest where it came from, and
+# publish it on a draft release that goes public only once the attestation verifies.
+# If a step fails, delete the draft and re-run this workflow on the same tag; the tag never moves.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test the zipapp
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the whole history, to check the tag is on main
+      - name: Check the tagged commit is on main, where CI has run on it
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the pinned dev tools
+        run: python -m pip install --require-hashes -r requirements-dev.txt
+      - name: Install betterleaks 1.10.1
+        run: |
+          curl -fsSLO https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz
+          echo "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e  betterleaks_1.10.1_linux_x64.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf betterleaks_1.10.1_linux_x64.tar.gz -C "$RUNNER_TEMP/bin" betterleaks
+          rm betterleaks_1.10.1_linux_x64.tar.gz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Lint, types and secret scan, on the tagged commit
+        run: ./check.sh static
+      - name: Check the tag matches the package version, and the changelog dates it
+        run: |
+          version=$(PYTHONPATH=src python -c 'import zulip_agent; print(zulip_agent.__version__)')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, package $version"; exit 1; }
+          # The version is matched literally (a dot is only a dot), then the date by pattern.
+          heading=$(grep -F -- "## [$version] - " CHANGELOG.md | head -n 1)
+          [[ $heading == "## [$version] - "* && $heading =~ ^##\ \[[^]]+\]\ -\ [0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+            || { echo "CHANGELOG.md has no dated $version"; exit 1; }
+      - run: python scripts/build_zipapp.py dist/zulip-agent
+      - name: Test the built file itself
+        run: ZULIP_AGENT_BUNDLE=dist/zulip-agent python scripts/run_tests.py
+      - run: cd dist && sha256sum zulip-agent > zulip-agent.sha256 && cat zulip-agent.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Attest and publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # create the release and upload its files
+      id-token: write          # sign the attestation
+      attestations: write      # store the attestation
+      artifact-metadata: write # record the attested file
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/zulip-agent
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/zulip-agent dist/zulip-agent.sha256 \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "See [CHANGELOG.md](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/CHANGELOG.md). Verify the download with: \`gh attestation verify zulip-agent --repo $GH_REPO\`"
+      - name: Verify the attestation, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh attestation verify dist/zulip-agent --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml"
+          gh release edit "$GITHUB_REF_NAME" --draft=false
